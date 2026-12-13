@@ -4196,7 +4196,7 @@ async function spinReal(){ const h0=droid.heading||0; for(let k=1;k<=8;k++){ if(
 /* ---------- direct commands (voice + talk buttons) ---------- */
 const talk = { goUntil:0, lastDir:0, moving:null, facing:0, busy:false };
 async function act(cmd, arg){
-  if(relay.role==='remote'){ relaySend({t:'act', c:cmd, a:arg}); return; }
+  if(relay.role==='remote'){ if(!(relay.conn && relay.conn.open)){ rmStatus('🔴 Not connected to the laptop. Press Reconnect.'); return; } relaySend({t:'act', c:cmd, a:arg}); rmStatus(`Sending "${cmd}"…`); return; }
   if(state.running) return; // a program is running on the mission screen
   state.abort = false;
   const sp = topSpeed();
@@ -4491,7 +4491,10 @@ function onRemoteMsg(m){
   switch(m.t){
     case 'ping': break;
     case 'stop': stopEverything(); voiceCaption('📱 STOP from the remote'); break;
-    case 'act': if(typeof m.c==='string') act(m.c, m.a); break;
+    case 'act': if(typeof m.c==='string'){
+      const why = state.running ? 'a code mission is running on the laptop. Press STOP on the laptop first' : !droid.connected ? "BB-8 isn't connected on the laptop. Press Connect BB-8 there" : '';
+      voiceCaption(`📱 iPad: ${m.c}${why ? ' — but '+why : ''}`, !why); log(`Remote command "${m.c}"${why ? ' ('+why+')' : ' → BB-8'}`);
+      relaySend({t:'ack', c:m.c, why}); act(m.c, m.a); } break;
     case 'voice': if(typeof m.text==='string'){ const done = runVoice(m.text.slice(0,120)); voiceCaption(done ? `📱🎤 "${m.text}" → ${done}` : `📱🎤 Heard "${m.text}", but I don't know that one`, !!done); } break;
     case 'game': if(m.id==='missions'){ stopEverything(); renderMissionGrid(); show('missions'); } else if(BAND_GAMES[m.id]) openBandGame(m.id); break;
     case 'btn': { const b = $('bgBtns').children[m.i|0]; if(b && state.screen==='band') b.click(); break; }
@@ -4524,7 +4527,7 @@ async function remoteJoin(){
       const c = relay.conn = peer.connect(PEER_PREFIX + code.toLowerCase(), {reliable:true});
       c.on('open', ()=>{ $('dlgRemote').close(); openRemoteScreen(); rmStatus('🟢 Connected to the laptop'); happyBeep();
         clearInterval(relay.ping); relay.ping = setInterval(()=>relaySend({t:'ping'}), 1000); });
-      c.on('data', m=>{ if(m && m.t==='state') renderRemoteState(m); });
+      c.on('data', m=>{ if(m && m.t==='state') renderRemoteState(m); else if(m && m.t==='ack') rmStatus(m.why ? `⚠️ The laptop got "${m.c}", but ${m.why}.` : `✅ The laptop got "${m.c}" and sent it to BB-8.`); });
       c.on('close', ()=>{ clearInterval(relay.ping); relay.conn=null; rmStatus('🔴 Lost the laptop. BB-8 stops by itself. Press Reconnect.'); $('rmReconnect').hidden=false; sadBeep(); });
     });
   }catch(e){ rmStatus(e.message); }
