@@ -183,8 +183,48 @@ details.more summary{cursor:pointer;font-size:16px;opacity:.85;padding:8px 0}
 .qrbox{display:flex;justify-content:center;margin:10px 0}
 .qrbox svg{width:220px;height:220px;background:#fff;border-radius:12px;padding:6px}
 </style>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0a0f22">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Robot Academy">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<style>
+#installBar{background:#1c2650;border-bottom:2px solid #3ad1ff;padding:12px 16px;font-size:15px;line-height:1.45}
+#installBar b{color:#ffd23f}
+#installBar .ib-row{display:flex;gap:10px;align-items:flex-start;max-width:1100px;margin:0 auto}
+#installBar .ib-text{flex:1}
+#installBar button{background:#3ad1ff;color:#0a0f22;border:0;border-radius:10px;padding:8px 14px;font-weight:700;font-size:15px;cursor:pointer}
+#installBar button.ib-x{background:transparent;color:#9fb0e0;font-size:20px;padding:2px 8px}
+#installBar .ib-note{color:#9fb0e0;font-size:13px;margin-top:4px}
+</style>
 </head>
 <body>
+<div id="installBar" hidden><div class="ib-row"><div class="ib-text" id="ibText"></div><button id="ibInstall" hidden>Install</button><button class="ib-x" id="ibClose" aria-label="Hide">✕</button></div></div>
+<script>
+(function(){
+  if(location.protocol==='file:') return;
+  if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function(){});
+  var standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  var bar=document.getElementById('installBar'), txt=document.getElementById('ibText'), btn=document.getElementById('ibInstall');
+  try{ if(standalone || localStorage.getItem('rca-install-hidden')==='1') return; }catch(e){}
+  var ua=navigator.userAgent, ios=/iPad|iPhone|iPod/.test(ua) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+  if(ios){
+    txt.innerHTML='<b>📲 Add this to your Home Screen:</b> tap the Share button <b>⬆︎</b> (top right on iPad, bottom on iPhone), then <b>Add to Home Screen</b>, then <b>Add</b>. It opens like an app and works offline.'
+      +'<div class="ib-note">iPad and iPhone can\'t talk to BB-8 over Bluetooth (Apple doesn\'t allow it in any browser). Use it as the 📱 remote for a laptop that\'s connected to BB-8, or play on screen. To drive BB-8 straight from the iPad, open this page in the free Bluefy app.</div>';
+    bar.hidden=false;
+  } else {
+    var deferred=null;
+    txt.innerHTML='<b>📲 Install this as an app:</b> in Chrome or Edge, click the install icon at the right end of the address bar (or menu ⋮ → <b>Install</b> / <b>Add to Home screen</b>). It then opens from your dock, desktop or home screen and works offline.';
+    bar.hidden=false;
+    addEventListener('beforeinstallprompt', function(e){ e.preventDefault(); deferred=e; btn.hidden=false; });
+    btn.onclick=function(){ if(!deferred) return; deferred.prompt(); deferred.userChoice.then(function(){ deferred=null; btn.hidden=true; bar.hidden=true; }); };
+    addEventListener('appinstalled', function(){ bar.hidden=true; });
+  }
+  document.getElementById('ibClose').onclick=function(){ bar.hidden=true; try{ localStorage.setItem('rca-install-hidden','1'); }catch(e){} };
+})();
+</script>
 <canvas id="confetti"></canvas>
 <header>
   <div class="brand">🤖 Robot Command Academy <small>for Sphero BB-8</small></div>
