@@ -210,8 +210,11 @@ details.more summary{cursor:pointer;font-size:16px;opacity:.85;padding:8px 0}
   var bar=document.getElementById('installBar'), txt=document.getElementById('ibText'), btn=document.getElementById('ibInstall');
   try{ if(standalone || localStorage.getItem('rca-install-hidden')==='1') return; }catch(e){}
   var ua=navigator.userAgent, ios=/iPad|iPhone|iPod/.test(ua) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
-  if(ios){
-    txt.innerHTML='<b>📲 Add this to your Home Screen:</b> tap the Share button <b>⬆︎</b> (top right on iPad, bottom on iPhone), then <b>Add to Home Screen</b>, then <b>Add</b>. It opens like an app and works offline.'
+  if(ios && navigator.bluetooth){
+    txt.innerHTML='<b>✅ You\'re in a Bluetooth browser (like Bluefy).</b> Press <b>Connect BB-8</b> to drive it from here. Tip: bookmark this page in this app for next time. Don\'t add it to the Home Screen: that copy opens in Safari, which can\'t use Bluetooth.';
+    bar.hidden=false;
+  } else if(ios){
+    txt.innerHTML='<b>📲 Add this to your Home Screen:</b> tap the Share button <b>⬆︎</b> (top right on iPad, bottom on iPhone), then <b>Add to Home Screen</b>, then <b>Add</b>. It opens like an app and works offline, as a remote or for on-screen play.'
       +'<div class="ib-note">iPad and iPhone can\'t talk to BB-8 over Bluetooth (Apple doesn\'t allow it in any browser). Use it as the 📱 remote for a laptop that\'s connected to BB-8, or play on screen. To drive BB-8 straight from the iPad, open this page in the free Bluefy app.</div>';
     bar.hidden=false;
   } else {
