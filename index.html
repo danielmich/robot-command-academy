@@ -4453,6 +4453,8 @@ function loadPeer(){
     tryOne(0);
   });
 }
+async function keepAwake(){ try{ if('wakeLock' in navigator && !relay.wl && document.visibilityState==='visible'){ relay.wl = await navigator.wakeLock.request('screen'); relay.wl.addEventListener('release', ()=>{ relay.wl=null; }); } }catch(e){} }
+document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible' && relay.peer){ keepAwake(); if(relay.peer.disconnected){ try{ relay.peer.reconnect(); }catch(e){} } } });
 function relaySend(m){ try{ if(relay.conn && relay.conn.open) relay.conn.send(m); }catch(e){} }
 function rmStatus(t){ const a=$('rmHostStatus'); if(a) a.textContent=t; const b=$('rmStatus'); if(b) b.textContent=t; log('Remote: '+t); }
 
@@ -4464,7 +4466,7 @@ async function hostStart(){
     const letters='ABCDEFGHJKMNPQRSTUVWXYZ23456789'; relay.code = Array.from({length:4},()=>letters[Math.floor(Math.random()*letters.length)]).join('');
     relay.role='host';
     const peer = relay.peer = new Peer(PEER_PREFIX + relay.code.toLowerCase());
-    peer.on('open', ()=>{ $('rmCode').textContent = relay.code; showQR(relay.code); rmStatus('Waiting for the iPad or phone…'); });
+    peer.on('open', ()=>{ keepAwake(); $('rmCode').textContent = relay.code; showQR(relay.code); rmStatus('Waiting for the iPad or phone…'); });
     peer.on('error', e=>{ log('Remote link error: '+e.type); if(e.type==='unavailable-id') return hostStart(); rmStatus('Remote link problem: '+(e.type||e.message)+'. Check the internet and press Start again.'); });
     peer.on('disconnected', ()=>{ try{ peer.reconnect(); }catch(e){} });
     peer.on('connection', c=>{
@@ -4475,7 +4477,7 @@ async function hostStart(){
       c.on('close', ()=>remoteLost('closed'));
     });
     clearInterval(relay.watch);
-    relay.watch = setInterval(()=>{ if(relay.conn && performance.now()-relay.lastMsg > 3500) remoteLost('timeout'); }, 1000);
+    relay.watch = setInterval(()=>{ if(relay.conn && performance.now()-relay.lastMsg > 10000) remoteLost('timeout'); }, 1000);
     clearInterval(relay.stateTimer); relay.stateTimer = setInterval(pushState, 300);
   }catch(e){ rmStatus(e.message); }
 }
@@ -4525,7 +4527,7 @@ async function remoteJoin(){
     peer.on('error', e=>{ log('Remote link error: '+e.type); rmStatus(e.type==='peer-unavailable' ? 'No laptop found with that code. Check the code on the laptop and try again.' : 'Link problem: '+(e.type||e.message)); });
     peer.on('open', ()=>{
       const c = relay.conn = peer.connect(PEER_PREFIX + code.toLowerCase(), {reliable:true});
-      c.on('open', ()=>{ $('dlgRemote').close(); openRemoteScreen(); rmStatus('🟢 Connected to the laptop'); happyBeep();
+      c.on('open', ()=>{ keepAwake(); $('dlgRemote').close(); openRemoteScreen(); rmStatus('🟢 Connected to the laptop'); happyBeep();
         clearInterval(relay.ping); relay.ping = setInterval(()=>relaySend({t:'ping'}), 1000); });
       c.on('data', m=>{ if(m && m.t==='state') renderRemoteState(m); else if(m && m.t==='ack') rmStatus(m.why ? `⚠️ The laptop got "${m.c}", but ${m.why}.` : `✅ The laptop got "${m.c}" and sent it to BB-8.`); });
       c.on('close', ()=>{ clearInterval(relay.ping); relay.conn=null; rmStatus('🔴 Lost the laptop. BB-8 stops by itself. Press Reconnect.'); $('rmReconnect').hidden=false; sadBeep(); });
