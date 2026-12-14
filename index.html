@@ -4248,7 +4248,28 @@ async function act(cmd, arg){
       case 'left': case 'right': { talk.facing += cmd==='left' ? -90 : 90; arena.h = talk.facing; if(droid.connected) droid.face((talk.facing+360)%360); say(cmd==='left'?'Turning left.':'Turning right.'); await wait(500); break; }
       case 'around': talk.facing += 180; arena.h=talk.facing; if(droid.connected) droid.face((talk.facing+360)%360); say('Turning around!'); break;
       case 'spin': say('Wheee!', [600,900,1200,1500]); { const h0=arena.h; for(let k=1;k<=8;k++){ if(state.abort) break; arena.h=h0+45*k; if(droid.connected) droid.face((talk.facing+45*k+360)%360); await wait(150); } arena.h=h0; if(droid.connected) droid.face((talk.facing+360)%360); } break;
-      case 'dance': say('Dance party!', [700,1000,1300]); { const party=['red','yellow','green','blue','purple','orange']; for(let i=0;i<6;i++){ if(state.abort) break; arenaColor(party[i]); const side=i%2?35:-35; arena.h=talk.facing+side; if(droid.connected) droid.face((talk.facing+side+360)%360); await wait(260); } arena.h=talk.facing; if(droid.connected) droid.face((talk.facing+360)%360); arenaColor('blue'); } break;
+      case 'dance': {
+        // Five dances, about 10 seconds each (each routine runs twice). A different one every time.
+        if(talk.dancing) break; talk.dancing = true;
+        const F = talk.facing, dsp = Math.min(sp, 75), rainbow=['red','orange','yellow','green','blue','purple'];
+        const norm = h=>((Math.round(h)%360)+360)%360;
+        const turn = async (h, ms, col)=>{ if(state.abort) throw new Abort(); if(col) arenaColor(col); arena.h=h; if(droid.connected) droid.face(norm(h)); await wait(ms); };
+        const slide = async (h, ms, col)=>{ if(state.abort) throw new Abort(); if(col) arenaColor(col); arena.h=h; talk.moving={h}; if(droid.connected) droid.drive(dsp, norm(h));
+          try{ await wait(ms); } finally { talk.moving=null; if(droid.connected) droid.brake(norm(h)); } await wait(180); };
+        const spin = async (dir, turns, stepMs)=>{ for(let k=1;k<=8*turns;k++) await turn(F+dir*45*k, stepMs, rainbow[k%6]); };
+        const DANCES = [
+          ['The Wiggle', async()=>{ for(let i=0;i<16;i++) await turn(F+(i%2?40:-40), Math.max(140, 320-i*12), rainbow[i%6]); await spin(1,1,110); }],
+          ['The Twist', async()=>{ await spin(1,1,150); await spin(-1,1,150); for(let i=0;i<6;i++) await turn(F+(i%2?90:-90), 260, rainbow[i]); await spin(1,1,90); }],
+          ['The Shuffle', async()=>{ for(let i=0;i<3;i++){ await slide(F, 420, rainbow[i*2]); await slide(F+180, 420, rainbow[i*2+1]); } await spin(1,1,120); for(let i=0;i<4;i++) await turn(F+(i%2?30:-30), 200, rainbow[i]); }],
+          ['The Side Step', async()=>{ for(let i=0;i<2;i++){ await slide(F+90, 380, 'purple'); await slide(F-90, 760, 'yellow'); await slide(F+90, 380, 'green'); await turn(F, 200); } await spin(-1,1,120); }],
+          ['The Disco', async()=>{ for(let i=0;i<18;i++){ await turn(F+[0,60,0,-60][i%4], 170, rainbow[i%6]); if(i%3===2){ arena.lightOn=false; if(droid.connected) droid.setColor(0,0,0); await wait(90); } } await spin(1,2,80); }]
+        ];
+        talk.danceIdx = ((talk.danceIdx===undefined ? Math.floor(Math.random()*DANCES.length) : talk.danceIdx+1)) % DANCES.length;
+        const [name, run] = DANCES[talk.danceIdx];
+        say(`Dance party! ${name}!`, [700,1000,1300]);
+        try{ await run(); await run(); }
+        finally { talk.dancing=false; talk.moving=null; arena.h=F; if(droid.connected){ droid.brake(norm(F)); droid.face(norm(F)); } arenaColor('blue'); }
+      } break;
       case 'color': arenaColor(arg); say(arg==='off' ? 'Lights off.' : `Ooh, ${arg}!`); break;
       case 'flash': { const c=arena.color; for(let i=0;i<3;i++){ if(state.abort) break; arena.lightOn=false; if(droid.connected) droid.setColor(0,0,0); await wait(200); arenaColor(c); await wait(200); } } break;
       case 'hello': say(pick(["Hi! I'm BB-8! Beep boop!", "Hello there, friend!", "Bweep! Hi!"])); arenaColor('blue'); break;
