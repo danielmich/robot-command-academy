@@ -197,6 +197,8 @@ details.more summary{cursor:pointer;font-size:16px;opacity:.85;padding:8px 0}
 <style>
 #installBar{background:#1c2650;border-bottom:2px solid #3ad1ff;padding:12px 16px;font-size:15px;line-height:1.45}
 #installBar b{color:#ffd23f}
+#battBar{background:#5a1a1a;border-bottom:3px solid #ff5a5a;color:#fff;padding:12px 16px;font-size:18px;font-weight:800;text-align:center;position:sticky;top:0;z-index:70}
+#battBar.low{background:#5a4a12;border-color:#ffd23f}
 #installBar .ib-row{display:flex;gap:10px;align-items:flex-start;max-width:1100px;margin:0 auto}
 #installBar .ib-text{flex:1}
 #installBar button{background:#3ad1ff;color:#0a0f22;border:0;border-radius:10px;padding:8px 14px;font-weight:700;font-size:15px;cursor:pointer}
@@ -205,6 +207,7 @@ details.more summary{cursor:pointer;font-size:16px;opacity:.85;padding:8px 0}
 </style>
 </head>
 <body>
+<div id="battBar" hidden></div>
 <div id="installBar" hidden><div class="ib-row"><div class="ib-text" id="ibText"></div><button id="ibInstall" hidden>Install</button><button class="ib-x" id="ibClose" aria-label="Hide">✕</button></div></div>
 <script>
 (function(){
@@ -2998,7 +3001,9 @@ class Droid {
     log('Picked device: ' + (this.dev.name || '(no name)'));
     this.dev.addEventListener('gattserverdisconnected', ()=>{
       this.cmd=null; this.stopKeep(); clearInterval(this.idle); this.q.forEach(i=>i.res(null)); this.q=[];
-      log('BB-8 disconnected.'); this.onChange && this.onChange();
+      const mins = this.connectedAt ? Math.round((Date.now()-this.connectedAt)/60000) : 0; const b=this.battery;
+      log(`BB-8 disconnected after ${mins} min.` + (b && (b.state==='LOW'||b.state==='CRITICAL') ? ' Its battery was nearly empty, so it probably switched itself off.' : ''));
+      this.diedLow = !!(b && (b.state==='LOW'||b.state==='CRITICAL')); this.onChange && this.onChange();
     });
     progress('Opening a Bluetooth link…');
     const server = await this.dev.gatt.connect();
@@ -3031,6 +3036,7 @@ class Droid {
     this.setBack(255);
     clearInterval(this.idle);
     this.setInactivity(3600);
+    this.battery=null; this.diedLow=false; this.connectedAt=Date.now(); this.hc=0;
     this.readBattery();
     this.idle = setInterval(()=>this.health(), 8000);
     this.onChange && this.onChange();
@@ -3087,13 +3093,15 @@ class Droid {
   }
   ping(){ return this.send(0x00, 0x01, [], {wait:true, kind:'ping'}); }
   setInactivity(sec){ return this.send(0x00, 0x25, [sec>>8, sec&255], {kind:'stay awake'}); }
-  async readBattery(){
+  async readBattery(quiet){
     const r = await this.send(0x00, 0x20, [], {wait:true, kind:'battery'});
     if(r && r.mrsp===0 && r.data && r.data.length>=4){
       const st = ['?','charging','OK','LOW','CRITICAL'][r.data[1]] || '?'; const v = ((r.data[2]<<8)|r.data[3])/100;
-      this.battery = {state:st, volts:v}; log(`BB-8 battery: ${st} (${v.toFixed(2)} V)`);
-      if(r.data[1]>=3) log('BB-8 battery is low. It may fall asleep. Put it on its charger for a while.');
-    } else log('BB-8 did not report its battery.');
+      const was = this.battery && this.battery.state; this.battery = {state:st, volts:v};
+      if(!quiet || was!==st){ const mins=this.connectedAt ? Math.round((Date.now()-this.connectedAt)/60000) : 0; log(`BB-8 battery: ${st} (${v.toFixed(2)} V) after ${mins} min connected`);
+        if(r.data[1]>=3) log('BB-8 battery is low. It will switch off soon. Put it on its charger.'); }
+      this.onChange && this.onChange();
+    } else if(!quiet) log('BB-8 did not report its battery.');
     return this.battery;
   }
   async health(){
@@ -3102,7 +3110,7 @@ class Droid {
     this.checking = true;
     try{
       const pong = await this.ping();
-      if(pong){ if(!this.awake){ this.awake=true; log('BB-8 is answering again ✓'); this.setStab(true); this.setInactivity(3600); this.onChange && this.onChange(); } this.misses=0; }
+      if(pong){ if(!this.awake){ this.awake=true; log('BB-8 is answering again ✓'); this.setStab(true); this.setInactivity(3600); this.onChange && this.onChange(); } this.misses=0; if(++this.hc % 5 === 0) this.readBattery(true); }
       else if(++this.misses >= 2){
         if(this.awake){ this.awake=false; log('BB-8 stopped answering. It may be asleep. Trying to wake it…'); this.stopKeep(); this.onChange && this.onChange(); }
         await this.rewake();
@@ -3797,8 +3805,20 @@ function updateConnUI(){
   $('connStatus').className = 'status' + (on ? ' on' : '');
   $('btnConnect').hidden = on; $('btnAim').hidden = !on; $('btnDisconnect').hidden = !on;
   $('realTip').hidden = !on;
+  if(on && droid.battery && droid.awake!==false) $('connStatus').textContent += ` · ${droid.battery.state==='OK'||droid.battery.state==='charging' ? '🔋' : '🪫'} ${droid.battery.volts.toFixed(1)} V`;
+  updateBattUI();
   if(typeof updateBandUI==='function') updateBandUI();
   if(on) keepAwake();
+}
+function battInfo(){ if(relay.role==='remote') return relay.hostBatt || null; if(droid.connected) return droid.battery ? droid.battery.state : null; return droid.diedLow ? 'DEAD' : null; }
+function updateBattUI(){
+  const st = battInfo(), el=$('battBar'); if(!el) return;
+  const msg = st==='DEAD' ? "🪫 BB-8 switched off because its battery is empty. Put it on its charger. A full charge takes about 3 hours."
+    : st==='CRITICAL' ? "🪫 BB-8's battery is almost empty. It may not move, and it will switch off soon. Put it on its charger."
+    : st==='LOW' ? "🪫 BB-8's battery is getting low. Finish this game, then put it on its charger." : '';
+  el.hidden = !msg; el.textContent = msg; el.className = st==='LOW' ? 'low' : '';
+  if(msg && updateBattUI.last!==st){ try{ sadBeep(); speak(st==='LOW' ? "BB-8's battery is getting low." : st==='DEAD' ? 'BB-8 switched off. It needs to charge.' : "BB-8's battery is almost empty. Time to charge."); }catch(e){} }
+  updateBattUI.last = st;
 }
 droid.onChange = ()=>{ updateConnUI(); if(!droid.connected && state.running){ stopEverything(); setMsg('🔌 BB-8 disconnected. The program stopped.', 'bad'); } };
 
@@ -4569,7 +4589,7 @@ function onRemoteMsg(m){
     case 'ping': break;
     case 'stop': stopEverything(); voiceCaption('📱 STOP from the remote'); break;
     case 'act': if(typeof m.c==='string'){
-      const why = state.running ? 'a code mission is running on the laptop. Press STOP on the laptop first' : !droid.connected ? "BB-8 isn't connected on the laptop. Press Connect BB-8 there" : droid.awake===false ? "BB-8 isn't answering. It may be asleep or out of battery. Set it on its charger for a moment to wake it" : '';
+      const why = state.running ? 'a code mission is running on the laptop. Press STOP on the laptop first' : !droid.connected ? "BB-8 isn't connected on the laptop. Press Connect BB-8 there" : droid.awake===false ? "BB-8 isn't answering. It may be asleep or out of battery. Set it on its charger for a moment to wake it" : (droid.battery && droid.battery.state==='CRITICAL') ? "BB-8's battery is almost empty, so it may not move. Put it on its charger" : '';
       voiceCaption(`📱 iPad: ${m.c}${why ? ' — but '+why : ''}`, !why); log(`Remote command "${m.c}"${why ? ' ('+why+')' : ' → BB-8'}`);
       relaySend({t:'ack', c:m.c, why}); act(m.c, m.a); } break;
     case 'voice': if(typeof m.text==='string'){ const done = runVoice(m.text.slice(0,120)); voiceCaption(done ? `📱🎤 "${m.text}" → ${done}` : `📱🎤 Heard "${m.text}", but I don't know that one`, !!done); } break;
@@ -4586,7 +4606,7 @@ function pushState(){
   const onBand = state.screen==='band' && bandState.game;
   const s = { t:'state', screen:state.screen, title: onBand ? $('bgTitle').textContent : (state.screen==='play' && state.mission ? state.mission.title : 'Robot Command Academy'),
     big: onBand ? $('bgBig').textContent : $('msg').textContent, cls: onBand ? $('bgBig').className : '', score: onBand ? $('bgScore').textContent : '',
-    btns: onBand ? [...$('bgBtns').children].map(b=>b.textContent) : [], droid: droid.connected && droid.awake!==false, asleep: droid.connected && droid.awake===false, band: BI.real, reply: ($('talkReply')||{}).textContent||'' };
+    btns: onBand ? [...$('bgBtns').children].map(b=>b.textContent) : [], droid: droid.connected && droid.awake!==false, asleep: droid.connected && droid.awake===false, batt: (relay.role==='host' ? (droid.connected ? (droid.battery ? droid.battery.state : null) : (droid.diedLow ? 'DEAD' : null)) : null), band: BI.real, reply: ($('talkReply')||{}).textContent||'' };
   const j = JSON.stringify(s); if(j===relay.lastState) return; relay.lastState=j; relaySend(s);
 }
 function updateRemoteBadge(){ const b=$('btnRemote'); if(b){ b.hidden = !relay.peer; b.textContent = relay.conn ? '📱 Remote on' : '📱 Remote'; b.classList.toggle('on', !!relay.conn); } }
@@ -4606,7 +4626,7 @@ async function remoteJoin(){
       const c = relay.conn = peer.connect(PEER_PREFIX + code.toLowerCase(), {reliable:true});
       c.on('open', ()=>{ keepAwake(); $('dlgRemote').close(); openRemoteScreen(); rmStatus('🟢 Connected to the laptop'); happyBeep();
         clearInterval(relay.ping); relay.ping = setInterval(()=>relaySend({t:'ping'}), 1000); });
-      c.on('data', m=>{ if(m && m.t==='state'){ relay.hostDroid = !!m.droid; renderRemoteState(m); } else if(m && m.t==='ack') rmStatus(m.why ? `⚠️ The laptop got "${m.c}", but ${m.why}.` : `✅ The laptop got "${m.c}" and sent it to BB-8.`); });
+      c.on('data', m=>{ if(m && m.t==='state'){ relay.hostDroid = !!m.droid; relay.hostBatt = m.batt || null; updateBattUI(); renderRemoteState(m); } else if(m && m.t==='ack') rmStatus(m.why ? `⚠️ The laptop got "${m.c}", but ${m.why}.` : `✅ The laptop got "${m.c}" and sent it to BB-8.`); });
       c.on('close', ()=>{ clearInterval(relay.ping); relay.conn=null; rmStatus('🔴 Lost the laptop. BB-8 stops by itself. Press Reconnect.'); $('rmReconnect').hidden=false; sadBeep(); });
     });
   }catch(e){ rmStatus(e.message); }
@@ -4992,7 +5012,7 @@ function camDraw(now){
   $('hcCam').onclick=camOpen; window.addEventListener('resize', ()=>{ if(state.screen==='cam') camLayout(); }); })();
 
 // test hook (harmless): lets automated checks drive the game
-window.__dca = { cam, camOpen, camStart, camSetQuad, camFind, camPick, camPlaceTap, camBegin, camFrame, camLayout, state, sim, openMission, addCard, runProgram, evaluate:()=>evaluate(), MISSIONS, genCode, droid, buildTree, band, BI, BAND_GAMES, bandState, openBandGame, arena, act, talk, parseCommand, runVoice, relay, onRemoteMsg, stopEverything, ForceBand, voice, remoteLost, showHome, showQR, openRemoteDialog, joinFromLink };
+window.__dca = { updateBattUI, battInfo, cam, camOpen, camStart, camSetQuad, camFind, camPick, camPlaceTap, camBegin, camFrame, camLayout, state, sim, openMission, addCard, runProgram, evaluate:()=>evaluate(), MISSIONS, genCode, droid, buildTree, band, BI, BAND_GAMES, bandState, openBandGame, arena, act, talk, parseCommand, runVoice, relay, onRemoteMsg, stopEverything, ForceBand, voice, remoteLost, showHome, showQR, openRemoteDialog, joinFromLink };
 })();
 </script>
 </body>
