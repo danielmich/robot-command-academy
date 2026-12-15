@@ -4839,14 +4839,15 @@ function camStopStream(){ if(cam.stream){ cam.stream.getTracks().forEach(t=>t.st
 async function camStart(deviceId){
   if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){ camSay("This browser can't open the camera on this page. It needs a secure (https) page.", 'bad'); return; }
   try{ camStopStream(); camSay('Opening the camera…','info');
-    cam.stream = await navigator.mediaDevices.getUserMedia({audio:false, video: deviceId ? {deviceId:{exact:deviceId}} : {facingMode:{ideal:'environment'}, width:{ideal:1280}, height:{ideal:720}}});
+    cam.stream = await navigator.mediaDevices.getUserMedia({audio:false, video: deviceId ? {deviceId:{exact:deviceId}, width:{ideal:1280}, height:{ideal:960}} : {facingMode:{ideal:'environment'}, width:{ideal:1280}, height:{ideal:960}}});
     const v=$('camVid'); v.srcObject=cam.stream; await v.play(); keepAwake();
     if(!cam.corners || cam.corners.length!==4) cam.corners=[[.15,.2],[.85,.2],[.95,.9],[.05,.9]];
     cam.H=null; cam.step='corners'; camLayout(); camUI();
   }catch(e){ camSay(e.name==='NotAllowedError' ? 'The camera was not allowed. Allow the camera for this page, then try again.' : 'Could not open the camera: '+(e.message||e.name), 'bad'); }
 }
 async function camOther(){ try{ const all=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput'); if(all.length<2){ camNote('Only one camera was found.'); return; }
-  const cur=cam.stream && cam.stream.getVideoTracks()[0].getSettings().deviceId, i=all.findIndex(d=>d.deviceId===cur); await camStart(all[(i+1)%all.length].deviceId); }catch(e){ camNote('Could not switch camera.'); } }
+  const cur=cam.stream && cam.stream.getVideoTracks()[0].getSettings().deviceId, i=all.findIndex(d=>d.deviceId===cur); const nx=all[(i+1)%all.length]; await camStart(nx.deviceId); camNote(`Camera ${(i+1)%all.length+1} of ${all.length}${nx.label ? ': '+nx.label : ''}`); }catch(e){ camNote('Could not switch camera.'); } }
+async function camWide(){ try{ const all=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput'), w=all.find(d=>/ultra.?wide/i.test(d.label)); if(!w){ camNote('This device has no extra-wide camera. Move the camera back or higher to see more floor.'); return; } await camStart(w.deviceId); camNote('Using the wide camera.'); }catch(e){ camNote('Could not switch camera.'); } }
 function camOpen(){ show('cam'); cam.step = cam.stream ? (cam.H ? 'menu' : 'corners') : 'start'; camLayout(); camUI(); if(!cam.raf) cam.raf=requestAnimationFrame(camFrame); }
 function camLeave(){ camHalt(); camStopStream(); $('camVid').srcObject=null; cam.step='off'; cam.game=null; if(camReal()) camLight(...COLORS.blue); }
 
@@ -4913,7 +4914,7 @@ function camUI(keepMsg){
   const s=cam.step, real=camReal(); $('camStatus').textContent = s==='start'||s==='off' ? '' : (real && !cam.simOn ? '🟢 Following the real BB-8' : '⚪ Practice BB-8 on screen');
   if(s!=='play' && s!=='over') $('camScore').textContent='';
   if(s==='start'){ camSay('Point the camera at the floor where BB-8 will play.'); add('📷 Turn on the camera', ()=>camStart(), 'big prim'); camNote('Lean the tablet on something so it stays still and can see the whole play space.'); }
-  else if(s==='corners'){ camSay('Drag the 4 dots to the corners of the play space.'); add('✔ Done', ()=>{ if(camSetQuad()){ camNote(''); camFind(); } else camNote('Those corners do not make a space. Move them apart.'); }, 'big prim'); add('🔄 Other camera', camOther); camNote(''); }
+  else if(s==='corners'){ camSay('Drag the 4 dots to the corners of the play space.'); add('✔ Done', ()=>{ if(camSetQuad()){ camNote(''); camFind(); } else camNote('Those corners do not make a space. Move them apart.'); }, 'big prim'); add('🔭 Wider view', camWide); add('🔄 Other camera', camOther); camNote(''); }
   else if(s==='find'){ camSay('Looking for BB-8… watch its light blink pink.', 'info'); }
   else if(s==='tap'){ camSay("I can't find BB-8. Tap on BB-8 in the picture.", 'info'); add('Practice on screen instead', ()=>{ cam.simOn=true; cam.pos={x:.5,y:.82/cam.aspect}; cam.step='menu'; camUI(); }); add('🔍 Try again', camFind); }
   else if(s==='calib'){ camSay('Watch! BB-8 rolls a little so I learn which way is which.', 'info'); }
