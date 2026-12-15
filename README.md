@@ -25,3 +25,13 @@ Issues and pull requests are welcome: new missions, games, or support for more r
 Fan-made and not affiliated with or endorsed by Sphero, Disney or Lucasfilm. BB-8 and other names belong to their owners and are used only to say which devices the game works with.
 
 Licensed under the MIT License.
+
+## Camera arena
+
+Lean a tablet or phone so its camera can see the floor, then open **Camera arena**.
+
+1. Turn on the camera and drag the four dots to the corners of the play space. The picture zooms into that space.
+2. The robot's light blinks pink so the camera can find it, and it rolls a short way so the game learns which way is which.
+3. Pick a game: knock down the bad guys, slalom gates, or bowling. Tap in the picture to place things, then drag in the picture to drive.
+
+The camera can be on the remote tablet (it drives through the laptop) or on the laptop itself. With no robot connected, a practice robot is drawn on screen so every game still works. The picture never leaves the device.

@@ -182,6 +182,10 @@ details.more{margin-top:18px}
 details.more summary{cursor:pointer;font-size:16px;opacity:.85;padding:8px 0}
 .qrbox{display:flex;justify-content:center;margin:10px 0}
 .qrbox svg{width:220px;height:220px;background:#fff;border-radius:12px;padding:6px}
+#camStage{position:relative;overflow:hidden;margin:8px auto;border-radius:14px;background:#000;touch-action:none;user-select:none;-webkit-user-select:none;transition:height .5s}
+#camVid{position:absolute;left:0;top:0;transform-origin:0 0;transition:transform .6s;max-width:none}
+#camOver{position:absolute;left:0;top:0;touch-action:none}
+#camNote{min-height:20px}
 </style>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#0a0f22">
@@ -257,6 +261,7 @@ details.more summary{cursor:pointer;font-size:16px;opacity:.85;padding:8px 0}
         <button class="bigchoice" id="hcCode"><span class="bci">🧠</span><b>Code missions</b><span>Build a program with cards. BB-8 runs it.</span></button>
         <button class="bigchoice" id="hcBand"><span class="bci">🖐</span><b>Band games</b><span>Steer and bowl with the Force Band.</span></button>
         <button class="bigchoice" id="hcTalk"><span class="bci">🗣️</span><b>Talk to BB-8</b><span>Say “BB-8, let’s go!” or tap big buttons.</span></button>
+        <button class="bigchoice" id="hcCam"><span class="bci">📷</span><b>Camera arena</b><span>Bad guys, slalom and bowling on the real floor.</span></button>
         <button class="bigchoice host-only" id="hcRemote"><span class="bci">📱</span><b>Use an iPad</b><span>Scan a code to make it the remote.</span></button>
       </div>
       <p class="hint homehint">First time? Press <b>🔵 Connect BB-8</b> at the top. Everything also works on screen without BB-8.</p>
@@ -385,6 +390,16 @@ details.more summary{cursor:pointer;font-size:16px;opacity:.85;padding:8px 0}
         <button id="rPush" class="pushbtn">💥 Push</button>
         <div class="hint" style="flex:1;min-width:160px">Drag to steer in band games, like tilting the Force Band. Tap Push for a power push.</div>
       </div>
+    </div>
+  </section>
+  <section id="scrCam" hidden>
+    <div class="panel" style="max-width:1040px;margin:0 auto">
+      <div class="mhead"><button class="btn" id="camBack">◀ Back</button><h2>📷 Camera arena</h2><span id="camStatus" class="status"></span></div>
+      <div id="camBig" class="bigmsg"></div>
+      <div id="camScore" class="count"></div>
+      <div id="camStage"><video id="camVid" playsinline muted autoplay></video><canvas id="camOver"></canvas></div>
+      <div id="camBtns" class="bgrow"></div>
+      <div id="camNote" class="hint"></div>
     </div>
   </section>
 </main>
@@ -3199,6 +3214,7 @@ function stopEverything(){
   state.abort = true;
   if(relay.role==='remote') relaySend({t:'stop'});
   try{ haltBand(); }catch(e){}
+  try{ camHalt(); }catch(e){}
   [...waiters].forEach(f=>f());
   if(droid.cmd) droid.emergencyStop();
   if(state.running) setMsg('✋ Stopped.', 'info');
@@ -3298,7 +3314,9 @@ function show(screen){
   $('scrMaker').hidden = screen!=='maker';
   $('scrBand').hidden = screen!=='band';
   $('scrRemote').hidden = screen!=='remote';
-  document.body.classList.toggle('remote-mode', screen==='remote');
+  if(state.prevScreen==='cam' && screen!=='cam') camLeave();
+  $('scrCam').hidden = screen!=='cam'; state.prevScreen = screen;
+  document.body.classList.toggle('remote-mode', screen==='remote' || (screen==='cam' && relay.role==='remote'));
   if(screen!=='band' && typeof haltBand==='function' && bandState.game){ haltBand(); bandState.game=null; }
   window.scrollTo(0,0);
 }
@@ -4559,6 +4577,8 @@ function onRemoteMsg(m){
     case 'btn': { const b = $('bgBtns').children[m.i|0]; if(b && state.screen==='band') b.click(); break; }
     case 'tilt': if(!BI.real){ BI.practice.fwd=clamp(+m.f||0,-1,1); BI.practice.right=clamp(+m.r||0,-1,1); BI.practiceMoving = !!(m.f||m.r); BI.fromPractice(); } break;
     case 'push': if(!BI.real) BI.emit('push', {power:0.75}); break;
+    case 'drive': if(droid.connected && !state.running){ clearTimeout(relay.driveTO); const s=clamp(+m.s||0,0,120), h=+m.h||0; if(s>0){ const r=droid.rolling; if(!r || r.speed!==s || r.heading!==h) droid.drive(s,h); relay.driveTO=setTimeout(()=>{ if(droid.connected) droid.brake(); }, 800); } else droid.brake(); } break;
+    case 'light': if(droid.connected && Array.isArray(m.c)) droid.setColor(m.c[0]&255, m.c[1]&255, m.c[2]&255); break;
   }
 }
 function pushState(){
@@ -4586,7 +4606,7 @@ async function remoteJoin(){
       const c = relay.conn = peer.connect(PEER_PREFIX + code.toLowerCase(), {reliable:true});
       c.on('open', ()=>{ keepAwake(); $('dlgRemote').close(); openRemoteScreen(); rmStatus('🟢 Connected to the laptop'); happyBeep();
         clearInterval(relay.ping); relay.ping = setInterval(()=>relaySend({t:'ping'}), 1000); });
-      c.on('data', m=>{ if(m && m.t==='state') renderRemoteState(m); else if(m && m.t==='ack') rmStatus(m.why ? `⚠️ The laptop got "${m.c}", but ${m.why}.` : `✅ The laptop got "${m.c}" and sent it to BB-8.`); });
+      c.on('data', m=>{ if(m && m.t==='state'){ relay.hostDroid = !!m.droid; renderRemoteState(m); } else if(m && m.t==='ack') rmStatus(m.why ? `⚠️ The laptop got "${m.c}", but ${m.why}.` : `✅ The laptop got "${m.c}" and sent it to BB-8.`); });
       c.on('close', ()=>{ clearInterval(relay.ping); relay.conn=null; rmStatus('🔴 Lost the laptop. BB-8 stops by itself. Press Reconnect.'); $('rmReconnect').hidden=false; sadBeep(); });
     });
   }catch(e){ rmStatus(e.message); }
@@ -4599,8 +4619,8 @@ function openRemoteScreen(){
   const sw=$('rmColors'); sw.innerHTML='';
   COLOR_NAMES.filter(c=>c!=='off').forEach(c=>{ const b=document.createElement('button'); b.className='swatch'; b.style.background=COLOR_CSS[c]; b.onclick=()=>relaySend({t:'act', c:'color', a:c}); sw.appendChild(b); });
   const g=$('rmGames'); g.innerHTML='';
-  [['missions','🏠 Home'],['jedi','🎯 Targets'],['bowl','🎳 Bowling'],['red','🚦 Red/Green'],['simon','🧠 Simon'],['rec','📼 Record'],['talk','🗣️ Talk']]
-    .forEach(([id,l])=>{ const b=document.createElement('button'); b.className='tbtn'; b.textContent=l; b.onclick=()=>relaySend({t:'game', id}); g.appendChild(b); });
+  [['missions','🏠 Home'],['jedi','🎯 Targets'],['bowl','🎳 Bowling'],['red','🚦 Red/Green'],['simon','🧠 Simon'],['rec','📼 Record'],['talk','🗣️ Talk'],['cam','📷 Camera arena']]
+    .forEach(([id,l])=>{ const b=document.createElement('button'); b.className='tbtn'; b.textContent=l; b.onclick=()=> id==='cam' ? camOpen() : relaySend({t:'game', id}); g.appendChild(b); });
 }
 function renderRemoteState(s){
   $('rmTitle').textContent = s.title || ''; $('rmBig').textContent = s.big || ''; $('rmBig').className = s.cls || 'bigmsg'; $('rmScore').textContent = s.score || '';
@@ -4711,8 +4731,267 @@ window.addEventListener('beforeunload', ()=>{ if(droid.connected) droid.emergenc
 applySettingsUI(); renderMissionGrid(); updateConnUI(); show('missions'); requestAnimationFrame(frame); joinFromLink();
 if(isTouchDevice()){ $('hcRemote').innerHTML = '<span class="bci">📱</span><b>Be the remote</b><span>Control BB-8 through the laptop.</span>'; }
 
+/* ---------------- Camera arena ----------------
+   The camera watches the floor. The player drags 4 corners around the play
+   space, the picture zooms into that space, and BB-8 is followed by its
+   light (set to magenta). Games are drawn on top of the picture. */
+const PW = 160;
+const cam = { step:'off', stream:null, corners:store.get('cam_corners', null), H:null, Hi:null, aspect:1.5, W:320, Hs:200, PH:90,
+  pos:null, prev:null, vel:{x:0,y:0}, pp:null, lost:99, thr:22, hoff:store.get('cam_hoff', 0), simOn:true,
+  game:null, items:[], want:null, driving:false, joy:null, drag:-1, mode:'move', roll:null, t0:0, score:0, next:0, frameNo:0, rollNo:0, total:0, last:0, raf:0, note:'' };
+const BADDIES = ['👾','🤖','👹','👻','🦖','🦂'];
+const sleep = ms => new Promise(r=>setTimeout(r, ms));
+function homog(s, d){
+  const A=[]; for(let i=0;i<4;i++){ const [x,y]=s[i], [X,Y]=d[i]; A.push([x,y,1,0,0,0,-X*x,-X*y,X]); A.push([0,0,0,x,y,1,-Y*x,-Y*y,Y]); }
+  for(let c=0;c<8;c++){ let p=c; for(let r=c+1;r<8;r++) if(Math.abs(A[r][c])>Math.abs(A[p][c])) p=r; [A[c],A[p]]=[A[p],A[c]];
+    const pv=A[c][c]; if(Math.abs(pv)<1e-12) return null; for(let k=c;k<9;k++) A[c][k]/=pv;
+    for(let r=0;r<8;r++) if(r!==c){ const f=A[r][c]; if(f) for(let k=c;k<9;k++) A[r][k]-=f*A[c][k]; } }
+  return [...A.map(r=>r[8]), 1];
+}
+function hmap(H,x,y){ const w=H[6]*x+H[7]*y+1; return [(H[0]*x+H[1]*y+H[2])/w, (H[3]*x+H[4]*y+H[5])/w]; }
+const camRemote = ()=> relay.role==='remote';
+const camReal = ()=> camRemote() ? !!relay.hostDroid : droid.connected;
+function camSay(text, cls){ const b=$('camBig'); b.textContent=text; b.className='bigmsg'+(cls?' '+cls:''); }
+function camNote(t){ cam.note=t||''; $('camNote').textContent=cam.note; }
+function camLight(r,g,b){ if(camRemote()) relaySend({t:'light', c:[r,g,b]}); else if(droid.connected) droid.setColor(r,g,b); }
+function camDrive(s,h){ h=((Math.round(h)%360)+360)%360; s=Math.round(s); cam.driving=true;
+  if(camRemote()){ const n=performance.now(); if(n-(cam.sent||0)>110){ cam.sent=n; relaySend({t:'drive', s, h}); } }
+  else if(droid.connected && !state.running){ const r=droid.rolling; if(!r || r.speed!==s || r.heading!==h) droid.drive(s,h); } }
+function camBrake(){ if(!cam.driving) return; cam.driving=false; cam.sent=0;
+  if(camRemote()) relaySend({t:'drive', s:0, h:0}); else if(droid.connected) droid.brake(); }
+function camHalt(){ cam.want=null; cam.roll=null; cam.joy=null; cam.driving=true; camBrake(); }
+
+function camSortCorners(){ const c=cam.corners, cx=c.reduce((a,p)=>a+p[0],0)/4, cy=c.reduce((a,p)=>a+p[1],0)/4;
+  const s=[...c].sort((a,b)=>Math.atan2(a[1]-cy,a[0]-cx)-Math.atan2(b[1]-cy,b[0]-cx));
+  let k=0; s.forEach((p,i)=>{ if(p[0]+p[1] < s[k][0]+s[k][1]) k=i; }); return [0,1,2,3].map(i=>s[(k+i)%4]); }
+function camSetQuad(){
+  const v=$('camVid'), vw=v.videoWidth||16, vh=v.videoHeight||9; const q=cam.corners=camSortCorners();
+  const d=(a,b)=>Math.hypot((a[0]-b[0])*vw, (a[1]-b[1])*vh);
+  cam.aspect = clamp((d(q[0],q[1])+d(q[3],q[2])) / Math.max(1,(d(q[0],q[3])+d(q[1],q[2]))), 0.6, 2.4);
+  cam.H = homog(q, [[0,0],[1,0],[1,1],[0,1]]); cam.Hi = homog([[0,0],[1,0],[1,1],[0,1]], q);
+  if(!cam.H || !cam.Hi){ cam.H=null; return false; } store.set('cam_corners', q); return true;
+}
+function camLayout(){
+  const st=$('camStage'), v=$('camVid'), c=$('camOver'), vw=v.videoWidth||16, vh=v.videoHeight||9;
+  const zoom = !!cam.H && !['start','corners','off'].includes(cam.step);
+  const asp = zoom ? cam.aspect : vw/vh, maxW = st.parentElement.clientWidth - 2, maxH = Math.max(220, innerHeight*0.6);
+  const W = Math.max(200, Math.floor(Math.min(maxW, maxH*asp))), Hs = Math.round(W/asp), Hl = W*vh/vw;
+  cam.W=W; cam.Hs=Hs; st.style.width=W+'px'; st.style.height=Hs+'px'; v.style.width=W+'px'; v.style.height=Hl+'px';
+  if(zoom){ const M=homog(cam.corners.map(([x,y])=>[x*W,y*Hl]), [[0,0],[W,0],[W,Hs],[0,Hs]]);
+    v.style.transform = M ? `matrix3d(${M[0]},${M[3]},0,${M[6]},${M[1]},${M[4]},0,${M[7]},0,0,1,0,${M[2]},${M[5]},0,1)` : 'none'; }
+  else v.style.transform='none';
+  const dpr=Math.min(2, window.devicePixelRatio||1); c.width=Math.round(W*dpr); c.height=Math.round(Hs*dpr); c.style.width=W+'px'; c.style.height=Hs+'px'; cam.dpr=dpr;
+  cam.PH = Math.max(8, Math.round(PW*vh/vw));
+}
+function camGrab(){
+  if(cam.fake) return cam.fake();
+  const v=$('camVid'); if(!v.videoWidth) return null;
+  if(!cam.pc){ cam.pc=document.createElement('canvas'); cam.pctx=cam.pc.getContext('2d', {willReadFrequently:true}); }
+  if(cam.pc.width!==PW || cam.pc.height!==cam.PH){ cam.pc.width=PW; cam.pc.height=cam.PH; }
+  try{ cam.pctx.drawImage(v, 0, 0, PW, cam.PH); return cam.pctx.getImageData(0,0,PW,cam.PH).data; }catch(e){ return null; }
+}
+/* play-space point: x runs 0..1 across, y runs 0..1/aspect down (same scale both ways) */
+function camPoint(px,py){ const [u,v]=hmap(cam.H, px/PW, py/cam.PH); return {x:u, y:v/cam.aspect, u, v}; }
+function camToProc(p){ const [a,b]=hmap(cam.Hi, p.x, p.y*cam.aspect); return {x:a*PW, y:b*cam.PH}; }
+function camTrack(){
+  const d=camGrab(); if(!d) return; const w=PW, h=cam.PH, wide = cam.lost>12 || !cam.pp, R = wide ? 999 : 26;
+  const x0=wide?0:Math.max(0,Math.floor(cam.pp.x-R)), x1=wide?w-1:Math.min(w-1,Math.ceil(cam.pp.x+R)), y0=wide?0:Math.max(0,Math.floor(cam.pp.y-R)), y1=wide?h-1:Math.min(h-1,Math.ceil(cam.pp.y+R));
+  let sw=0,sx=0,sy=0,n=0;
+  for(let y=y0;y<=y1;y++) for(let x=x0;x<=x1;x++){ const j=(y*w+x)*4, m=Math.min(d[j],d[j+2])-d[j+1];
+    if(m>cam.thr){ if(wide){ const q=hmap(cam.H, x/w, y/h); if(q[0]<-.05||q[0]>1.05||q[1]<-.05||q[1]>1.05) continue; } sw+=m; sx+=m*x; sy+=m*y; n++; } }
+  if(n >= (wide?4:2)){ cam.pp={x:sx/sw, y:sy/sw}; cam.lost=0; const p=camPoint(cam.pp.x, cam.pp.y);
+    cam.pos = cam.pos ? {x:cam.pos.x+(p.x-cam.pos.x)*.6, y:cam.pos.y+(p.y-cam.pos.y)*.6} : {x:p.x, y:p.y}; }
+  else cam.lost++;
+}
+async function camFind(){
+  cam.step='find'; camLayout(); camUI();
+  if(!camReal()){ cam.simOn=true; cam.pos={x:.5, y:.82/cam.aspect}; cam.step='menu'; camUI(); return; }
+  cam.simOn=false; const n=PW*cam.PH, acc=new Float32Array(n); let lastA=null;
+  for(let i=0;i<3;i++){ camLight(255,0,255); await sleep(600); const a=camGrab(); if(!a || cam.step!=='find') return; lastA=a.slice();
+    camLight(0,0,0); await sleep(600); const b=camGrab(); if(!b || cam.step!=='find') return;
+    for(let p=0;p<n;p++){ const j=p*4; acc[p] += (Math.min(lastA[j],lastA[j+2])-lastA[j+1]) - (Math.min(b[j],b[j+2])-b[j+1]); } }
+  camLight(255,0,255);
+  let best=0, bi=-1; for(let p=0;p<n;p++) if(acc[p]>best){ const q=hmap(cam.H, (p%PW)/PW, Math.floor(p/PW)/cam.PH); if(q[0]>=0&&q[0]<=1&&q[1]>=0&&q[1]<=1){ best=acc[p]; bi=p; } }
+  if(bi<0 || best < 3*14){ cam.step='tap'; camUI(); return; }
+  const bx=bi%PW, by=Math.floor(bi/PW); let sw=0,sx=0,sy=0,mon=0;
+  for(let y=Math.max(0,by-12);y<=Math.min(cam.PH-1,by+12);y++) for(let x=Math.max(0,bx-12);x<=Math.min(PW-1,bx+12);x++){ const p=y*PW+x; if(acc[p]>best*.5){ sw+=acc[p]; sx+=acc[p]*x; sy+=acc[p]*y; const j=p*4; mon=Math.max(mon, Math.min(lastA[j],lastA[j+2])-lastA[j+1]); } }
+  cam.pp={x:sx/sw, y:sy/sw}; cam.thr=Math.max(12, mon*.45); cam.lost=0; const p=camPoint(cam.pp.x,cam.pp.y); cam.pos={x:p.x,y:p.y};
+  await sleep(500); camCalib();
+}
+function camTapSeed(P){
+  const pp=camToProc(P), d=camGrab(); let mx=0;
+  if(d) for(let y=Math.max(0,Math.round(pp.y)-5);y<=Math.min(cam.PH-1,Math.round(pp.y)+5);y++) for(let x=Math.max(0,Math.round(pp.x)-5);x<=Math.min(PW-1,Math.round(pp.x)+5);x++){ const j=(y*PW+x)*4; mx=Math.max(mx, Math.min(d[j],d[j+2])-d[j+1]); }
+  cam.pp=pp; cam.pos={x:P.x,y:P.y}; cam.lost=0; cam.simOn=false; cam.thr=Math.max(12, mx*.45);
+  if(mx<12) camNote("I can't see BB-8's pink light well. A darker room or a closer camera helps."); else camNote('');
+  camCalib();
+}
+async function camCalib(){
+  cam.step='calib'; camUI(); await sleep(300);
+  const p0={...cam.pos}; cam.want={s:50,h:0}; await sleep(900); cam.want=null; await sleep(700);
+  if(cam.step!=='calib') return;
+  const dx=cam.pos.x-p0.x, dy=cam.pos.y-p0.y;
+  if(Math.hypot(dx,dy) > 0.05 && cam.lost<6){ cam.hoff = -Math.atan2(dx,-dy)*180/Math.PI; store.set('cam_hoff', cam.hoff); camNote('');
+    cam.want={s:50,h:180}; await sleep(900); cam.want=null; await sleep(400); }
+  else camNote("I couldn't see BB-8 move, so steering may be turned. Use ↺ and ↻ to fix it, or press Find BB-8.");
+  if(cam.step==='calib'){ cam.step='menu'; camUI(); }
+}
+function camStopStream(){ if(cam.stream){ cam.stream.getTracks().forEach(t=>t.stop()); cam.stream=null; } }
+async function camStart(deviceId){
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){ camSay("This browser can't open the camera on this page. It needs a secure (https) page.", 'bad'); return; }
+  try{ camStopStream(); camSay('Opening the camera…','info');
+    cam.stream = await navigator.mediaDevices.getUserMedia({audio:false, video: deviceId ? {deviceId:{exact:deviceId}} : {facingMode:{ideal:'environment'}, width:{ideal:1280}, height:{ideal:720}}});
+    const v=$('camVid'); v.srcObject=cam.stream; await v.play(); keepAwake();
+    if(!cam.corners || cam.corners.length!==4) cam.corners=[[.15,.2],[.85,.2],[.95,.9],[.05,.9]];
+    cam.H=null; cam.step='corners'; camLayout(); camUI();
+  }catch(e){ camSay(e.name==='NotAllowedError' ? 'The camera was not allowed. Allow the camera for this page, then try again.' : 'Could not open the camera: '+(e.message||e.name), 'bad'); }
+}
+async function camOther(){ try{ const all=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput'); if(all.length<2){ camNote('Only one camera was found.'); return; }
+  const cur=cam.stream && cam.stream.getVideoTracks()[0].getSettings().deviceId, i=all.findIndex(d=>d.deviceId===cur); await camStart(all[(i+1)%all.length].deviceId); }catch(e){ camNote('Could not switch camera.'); } }
+function camOpen(){ show('cam'); cam.step = cam.stream ? (cam.H ? 'menu' : 'corners') : 'start'; camLayout(); camUI(); if(!cam.raf) cam.raf=requestAnimationFrame(camFrame); }
+function camLeave(){ camHalt(); camStopStream(); $('camVid').srcObject=null; cam.step='off'; cam.game=null; if(camReal()) camLight(...COLORS.blue); }
+
+/* ----- games ----- */
+const CAM_GAMES = { zap:['👾','Knock down the bad guys','Tap to put bad guys in the space. Then drive BB-8 into them!'],
+  slalom:['⛳','Slalom','Tap to put gates in the space. BB-8 must roll through them in order, as fast as it can.'],
+  bowl:['🎳','Camera bowling','Tap where the pins go. Then aim and roll BB-8 into them.'] };
+function camPick(g){ cam.game=g; cam.items=[]; cam.step='place'; camUI(); }
+function camRack(P){ const b=cam.pos||{x:.5,y:.9/cam.aspect}; let ax=b.x-P.x, ay=b.y-P.y; const L=Math.hypot(ax,ay)||1; ax/=L; ay/=L; const px=-ay, py=ax, sp=.074; cam.items=[];
+  for(let r=0;r<4;r++) for(let i=0;i<=r;i++){ const back=(r-1.5)*sp*.87, side=(i-r/2)*sp; cam.items.push({x:P.x-ax*back+px*side, y:P.y-ay*back+py*side, vx:0, vy:0, down:false, rot:0}); }
+  cam.rackAt={x:P.x,y:P.y}; }
+function camGates(){ let prev=cam.start||cam.pos||{x:.5,y:.9/cam.aspect}; cam.items.forEach(g=>{ let dx=g.x-prev.x, dy=g.y-prev.y; const L=Math.hypot(dx,dy)||1; g.nx=-dy/L; g.ny=dx/L; prev=g; }); }
+function camPlaceTap(P){
+  if(cam.game==='bowl'){ camRack(P); chirp(); return; }
+  const hit=cam.items.findIndex(i=>Math.hypot(i.x-P.x,i.y-P.y)<.06);
+  if(hit>=0) cam.items.splice(hit,1); else if(cam.items.length < (cam.game==='zap'?10:6)) cam.items.push({x:P.x, y:P.y, e:BADDIES[cam.items.length%BADDIES.length], down:false});
+  if(cam.game==='slalom') camGates(); chirp(); camUI();
+}
+function camBegin(){
+  if(!cam.items.length){ camNote('Tap in the picture first to place something.'); return; }
+  camNote(''); cam.items.forEach(i=>{ i.down=false; i.t=0; i.vx=0; i.vy=0; }); cam.score=0; cam.next=0; cam.t0=performance.now(); cam.start=cam.pos?{...cam.pos}:null; cam.trailPrev=null;
+  if(cam.game==='slalom') camGates();
+  if(cam.game==='bowl'){ camRack(cam.rackAt); cam.frameNo=1; cam.rollNo=1; cam.total=0; cam.needRack=false; cam.mode='aim'; cam.roll=null; cam.settle=0; }
+  cam.step='play'; camUI(); speak(cam.game==='bowl' ? 'Aim and roll!' : 'Go!'); happyBeep();
+}
+function camEnd(text, cls, big){ camHalt(); cam.step='over'; camUI(); camSay(text, cls); if(big){ confetti(); happyBeep(); } speak(text.replace(/[^\w\s.,!']/g,'')); }
+function camKnockPin(p, vx, vy){ if(p.down) return; p.down=true; p.vx=vx; p.vy=vy; p.rot=Math.atan2(vy,vx); beep([300+Math.random()*200], .05, 'triangle', .06); }
+function camGameTick(dt, now){
+  const b=cam.pos, seen = b && (cam.simOn || cam.lost<20);
+  if(cam.game==='zap'){
+    if(seen) cam.items.forEach(i=>{ if(!i.down && Math.hypot(i.x-b.x,i.y-b.y)<.085){ i.down=true; i.t=now; cam.score++; beep([900,500,200], .07, 'sawtooth', .06); } });
+    const left=Math.max(0, 60-(now-cam.t0)/1000), n=cam.items.length;
+    $('camScore').textContent=`Knocked down: ${cam.score} of ${n}   ⏱ ${left.toFixed(0)} s   Best: ${BEST('cam_zap')}`;
+    if(cam.score>=n){ const nb=saveBest('cam_zap', cam.score); camEnd(`All ${n} knocked down in ${((now-cam.t0)/1000).toFixed(1)} seconds!${nb?' New record! 🏆':''}`, 'good', true); }
+    else if(left<=0){ saveBest('cam_zap', cam.score); camEnd(`Time! BB-8 knocked down ${cam.score} of ${n}.`, 'info'); }
+  } else if(cam.game==='slalom'){
+    const g=cam.items[cam.next], hw=.1, t=(now-cam.t0)/1000;
+    if(seen && g && cam.trailPrev){ const a=cam.trailPrev, ax=g.x-g.nx*hw, ay=g.y-g.ny*hw, bx=g.x+g.nx*hw, by=g.y+g.ny*hw;
+      const cr=(x1,y1,x2,y2,x3,y3)=>(x2-x1)*(y3-y1)-(y2-y1)*(x3-x1);
+      if(cr(a.x,a.y,b.x,b.y,ax,ay)*cr(a.x,a.y,b.x,b.y,bx,by)<0 && cr(ax,ay,bx,by,a.x,a.y)*cr(ax,ay,bx,by,b.x,b.y)<0){ g.down=true; cam.next++; happyBeep(); } }
+    if(seen) cam.trailPrev={x:b.x,y:b.y};
+    const key='cam_slalom_'+cam.items.length, best=BEST(key);
+    $('camScore').textContent=`Gate ${Math.min(cam.next+1,cam.items.length)} of ${cam.items.length}   ⏱ ${t.toFixed(1)} s${best?`   Best: ${best} s`:''}`;
+    if(cam.next>=cam.items.length){ const v=+t.toFixed(1), nb=saveBest(key, v, false); camEnd(`Finished in ${v} seconds!${nb?' New record! 🏆':''}`, 'good', true); }
+  } else if(cam.game==='bowl'){
+    const rb=.045, rp=.02;
+    if(seen && (cam.roll || cam.settle)) cam.items.forEach(p=>{ if(!p.down){ const dx=p.x-b.x, dy=p.y-b.y, d=Math.hypot(dx,dy); if(d<rb+rp){ const sp=Math.max(.12, Math.hypot(cam.vel.x,cam.vel.y)); camKnockPin(p, cam.vel.x*.7+dx/(d||1)*sp*.6, cam.vel.y*.7+dy/(d||1)*sp*.6); } } });
+    cam.items.forEach(p=>{ if(!p.down) return; p.x+=p.vx*dt; p.y+=p.vy*dt; const f=Math.exp(-2.4*dt); p.vx*=f; p.vy*=f; const sp=Math.hypot(p.vx,p.vy);
+      if(sp>.13) cam.items.forEach(q=>{ if(q.down) return; const dx=q.x-p.x, dy=q.y-p.y, d=Math.hypot(dx,dy); if(d<rp*2.1) camKnockPin(q, p.vx*.5+dx/(d||1)*sp*.3, p.vy*.5+dy/(d||1)*sp*.3); }); });
+    const down=cam.items.filter(p=>p.down).length;
+    if(cam.roll && now>cam.roll.until){ cam.roll=null; cam.want=null; cam.settle=now+2200; }
+    if(cam.settle && now>cam.settle){ cam.settle=0; const got=down-(cam.rollNo===2?cam.firstDown:0);
+      if(down>=10 || cam.rollNo===2){ cam.total+=down; const msg = down>=10 ? (cam.rollNo===1?'Strike! 🎉':'Spare! 👏') : `${down} pins down.`;
+        if(cam.frameNo>=3){ $('camScore').textContent=`Total: ${cam.total} pins`; const nb=saveBest('cam_bowl', cam.total); camEnd(`${msg} Game over: ${cam.total} pins!${nb?' New record! 🏆':''}`, 'good', cam.total>=20); return; }
+        cam.frameNo++; cam.rollNo=1; cam.needRack=true; camSay(`${msg} Drive BB-8 back, then press Aim and roll.`, 'good'); }
+      else { cam.firstDown=down; cam.rollNo=2; camSay(`${got} down! Drive BB-8 back, then press Aim and roll.`, 'info'); }
+      cam.mode='move'; camUI(true); }
+    if(cam.step==='play') $('camScore').textContent=`Frame ${cam.frameNo} of 3 · Roll ${cam.rollNo}   Pins down: ${down}   Total: ${cam.total}   Best: ${BEST('cam_bowl')}`;
+  }
+}
+/* ----- screen ----- */
+function camUI(keepMsg){
+  const box=$('camBtns'); box.innerHTML=''; const add=(label, fn, cls)=>{ const b=document.createElement('button'); b.className=cls||'btn big'; b.textContent=label; b.onclick=fn; box.appendChild(b); return b; };
+  const s=cam.step, real=camReal(); $('camStatus').textContent = s==='start'||s==='off' ? '' : (real && !cam.simOn ? '🟢 Following the real BB-8' : '⚪ Practice BB-8 on screen');
+  if(s!=='play' && s!=='over') $('camScore').textContent='';
+  if(s==='start'){ camSay('Point the camera at the floor where BB-8 will play.'); add('📷 Turn on the camera', ()=>camStart(), 'big prim'); camNote('Lean the tablet on something so it stays still and can see the whole play space.'); }
+  else if(s==='corners'){ camSay('Drag the 4 dots to the corners of the play space.'); add('✔ Done', ()=>{ if(camSetQuad()){ camNote(''); camFind(); } else camNote('Those corners do not make a space. Move them apart.'); }, 'big prim'); add('🔄 Other camera', camOther); camNote(''); }
+  else if(s==='find'){ camSay('Looking for BB-8… watch its light blink pink.', 'info'); }
+  else if(s==='tap'){ camSay("I can't find BB-8. Tap on BB-8 in the picture.", 'info'); add('Practice on screen instead', ()=>{ cam.simOn=true; cam.pos={x:.5,y:.82/cam.aspect}; cam.step='menu'; camUI(); }); add('🔍 Try again', camFind); }
+  else if(s==='calib'){ camSay('Watch! BB-8 rolls a little so I learn which way is which.', 'info'); }
+  else if(s==='menu'){ camSay('Pick a game!'); Object.entries(CAM_GAMES).forEach(([id,g])=>add(`${g[0]} ${g[1]}`, ()=>camPick(id), 'big prim'));
+    add('📐 Corners', ()=>{ camHalt(); cam.step='corners'; camLayout(); camUI(); }); if(real){ add('🔍 Find BB-8', camFind); add('↺', ()=>{ cam.hoff-=45; store.set('cam_hoff',cam.hoff); }); add('↻', ()=>{ cam.hoff+=45; store.set('cam_hoff',cam.hoff); }); }
+    if(!keepMsg) camNote(cam.note && real ? cam.note : 'Drag in the picture to drive BB-8 around.'); }
+  else if(s==='place'){ const g=CAM_GAMES[cam.game]; camSay(g[2]); add('▶ Start!', camBegin, 'big prim'); add('🗑 Clear', ()=>{ cam.items=[]; camUI(); }); add('◀ Games', ()=>{ cam.step='menu'; cam.game=null; camUI(); }); camNote(cam.game==='bowl' ? '' : 'Tap one again to take it away.'); }
+  else if(s==='play'){ if(!keepMsg) camSay(cam.game==='bowl' ? 'Drag to aim, let go to roll!' : cam.game==='zap' ? 'Drag in the picture to drive. Get them all!' : 'Drag in the picture to drive through the gates!');
+    if(cam.game==='bowl'){ add('🎳 Aim and roll', ()=>{ if(cam.needRack){ cam.needRack=false; camRack(cam.rackAt); } cam.mode='aim'; camSay('Drag to aim, let go to roll!'); camUI(true); }, 'btn big'+(cam.mode==='aim'?' prim':'')); add('🕹 Move BB-8', ()=>{ cam.mode='move'; camUI(true); }, 'btn big'+(cam.mode==='move'?' prim':'')); }
+    add('⏹ End game', ()=>{ camHalt(); cam.step='place'; camUI(); }); camNote(''); }
+  else if(s==='over'){ add('🔁 Play again', camBegin, 'big prim'); add('✏️ Change the setup', ()=>{ cam.step='place'; camUI(); }); add('◀ Games', ()=>{ cam.step='menu'; cam.game=null; camUI(); }); }
+}
+function camEvtPoint(e){ const r=$('camOver').getBoundingClientRect(); return {x:(e.clientX-r.left)/cam.W, y:(e.clientY-r.top)/cam.W}; }
+function camDown(e){ e.preventDefault(); const P=camEvtPoint(e), s=cam.step; try{ $('camOver').setPointerCapture(e.pointerId); }catch(_){}
+  if(s==='corners'){ const sx=P.x, sy=P.y*cam.W/cam.Hs; let k=-1, bd=.12; cam.corners.forEach((c,i)=>{ const d=Math.hypot(c[0]-sx, (c[1]-sy)*cam.Hs/cam.W); if(d<bd){ bd=d; k=i; } }); cam.drag=k; }
+  else if(s==='tap') camTapSeed(P);
+  else if(s==='place') camPlaceTap(P);
+  else if(s==='menu' || s==='play'){ if(s==='play' && cam.game==='bowl' && cam.roll) return; cam.joy={x0:P.x,y0:P.y,x:P.x,y:P.y}; } }
+function camMove(e){ const P=camEvtPoint(e);
+  if(cam.step==='corners' && cam.drag>=0){ cam.corners[cam.drag]=[clamp(P.x,0,1), clamp(P.y*cam.W/cam.Hs,0,1)]; }
+  else if(cam.joy){ cam.joy.x=P.x; cam.joy.y=P.y; } }
+function camUp(){ cam.drag=-1; const j=cam.joy; cam.joy=null; if(!j) return;
+  if(cam.step==='play' && cam.game==='bowl' && cam.mode==='aim'){ const dx=j.x-j.x0, dy=j.y-j.y0, L=Math.hypot(dx,dy); if(L>.06){ const pw=Math.min(1,L/.45);
+    cam.roll={ang:Math.atan2(dx,-dy)*180/Math.PI, s:45+pw*60, pw, until:performance.now()+1300+pw*600}; camSay('Rolling!', 'info'); chirp(); } } }
+function camFrame(ts){
+  if(state.screen!=='cam'){ cam.raf=0; return; }
+  cam.raf=requestAnimationFrame(camFrame); const dt=Math.min(.05, (ts-(cam.last||ts))/1000); cam.last=ts; const now=performance.now();
+  const live=['menu','place','play','over','calib','tap'].includes(cam.step);
+  /* what should BB-8 do right now? */
+  let scr=null;
+  if(cam.step==='calib'){ /* camCalib sets cam.want itself */ }
+  else if(cam.roll && cam.step==='play'){ cam.want={s:cam.roll.s, h:cam.roll.ang+cam.hoff}; scr={a:cam.roll.ang, m:.5+cam.roll.pw*.7}; }
+  else if(cam.joy && (cam.step==='menu' || (cam.step==='play' && !(cam.game==='bowl' && cam.mode==='aim')))){ const dx=cam.joy.x-cam.joy.x0, dy=cam.joy.y-cam.joy.y0, m=Math.min(1, Math.hypot(dx,dy)/.16);
+    if(m>.18){ const a=Math.atan2(dx,-dy)*180/Math.PI; cam.want={s:32+m*38, h:a+cam.hoff}; scr={a, m}; } else cam.want=null; }
+  else cam.want=null;
+  if(cam.want) camDrive(cam.want.s, cam.want.h); else camBrake();
+  /* where is BB-8? */
+  if(live && cam.H){
+    if(cam.simOn || !camReal()){ cam.simOn=true; if(!cam.pos) cam.pos={x:.5,y:.82/cam.aspect};
+      const w=cam.want; if(w){ const a=(scr ? scr.a : w.h-cam.hoff)*Math.PI/180, sp=(scr?scr.m:w.s/70)*.42; cam.pos.x=clamp(cam.pos.x+Math.sin(a)*sp*dt,0,1); cam.pos.y=clamp(cam.pos.y-Math.cos(a)*sp*dt,0,1/cam.aspect); } }
+    else camTrack();
+    if(cam.pos){ if(cam.prev && dt>0){ cam.vel.x+=((cam.pos.x-cam.prev.x)/dt-cam.vel.x)*.3; cam.vel.y+=((cam.pos.y-cam.prev.y)/dt-cam.vel.y)*.3; } cam.prev={x:cam.pos.x,y:cam.pos.y}; }
+  }
+  if(cam.step==='play') camGameTick(dt, now);
+  camDraw(now);
+}
+function camDraw(now){
+  const c=$('camOver'), g=c.getContext('2d'), W=cam.W, Hs=cam.Hs; g.setTransform(cam.dpr,0,0,cam.dpr,0,0); g.clearRect(0,0,W,Hs);
+  g.textAlign='center'; g.textBaseline='middle'; g.lineJoin='round';
+  if(cam.step==='corners' && cam.corners){ const q=camSortCorners().map(([x,y])=>[x*W,y*Hs]);
+    g.fillStyle='rgba(0,0,0,.45)'; g.beginPath(); g.rect(0,0,W,Hs); g.moveTo(q[0][0],q[0][1]); for(let i=3;i>=0;i--) g.lineTo(q[i][0],q[i][1]); g.closePath(); g.fill('evenodd');
+    g.strokeStyle='#ffd23f'; g.lineWidth=3; g.beginPath(); q.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1])); g.closePath(); g.stroke();
+    cam.corners.forEach(([x,y])=>{ g.fillStyle='rgba(255,210,63,.35)'; g.beginPath(); g.arc(x*W,y*Hs,22,0,7); g.fill(); g.fillStyle='#ffd23f'; g.beginPath(); g.arc(x*W,y*Hs,8,0,7); g.fill(); }); return; }
+  if(!cam.H || cam.step==='start' || cam.step==='find') return;
+  const X=v=>v*W;
+  if(cam.game==='zap') cam.items.forEach(i=>{ const age=i.down?(now-i.t)/600:0; if(age>1) return; g.save(); g.translate(X(i.x),X(i.y)); g.globalAlpha=1-age; if(i.down){ g.rotate(age*3); g.scale(1+age,1+age); }
+    g.font=`${Math.round(W*.085)}px sans-serif`; g.fillText(i.down?'💥':i.e,0,0); g.restore(); });
+  if(cam.game==='slalom') cam.items.forEach((i,k)=>{ const hw=.1, ax=X(i.x-(i.nx||1)*hw), ay=X(i.y-(i.ny||0)*hw), bx=X(i.x+(i.nx||1)*hw), by=X(i.y+(i.ny||0)*hw), nxt=cam.step==='play'&&k===cam.next;
+    g.strokeStyle=i.down?'#3ee07a':nxt?'#ffd23f':'rgba(255,255,255,.7)'; g.lineWidth=nxt?5:3; g.setLineDash(i.down?[]:[8,6]); g.beginPath(); g.moveTo(ax,ay); g.lineTo(bx,by); g.stroke(); g.setLineDash([]);
+    g.font=`${Math.round(W*.05)}px sans-serif`; g.fillText('🚩',ax,ay); g.fillText('🚩',bx,by); g.font=`900 ${Math.round(W*.04)}px sans-serif`; g.fillStyle='#fff'; g.strokeStyle='#000'; g.lineWidth=3; g.strokeText(i.down?'✓':k+1,X(i.x),X(i.y)); g.fillText(i.down?'✓':k+1,X(i.x),X(i.y)); });
+  if(cam.game==='bowl') cam.items.forEach(p=>{ g.save(); g.translate(X(p.x),X(p.y)); const r=X(.02);
+    if(p.down){ g.rotate(p.rot); g.globalAlpha=.75; g.fillStyle='#cfd3e6'; g.beginPath(); g.ellipse(0,0,r*1.7,r*.75,0,0,7); g.fill(); g.fillStyle='#e04848'; g.fillRect(r*.5,-r*.7,r*.3,r*1.4); }
+    else { g.fillStyle='#fff'; g.strokeStyle='#22263a'; g.lineWidth=2; g.beginPath(); g.arc(0,0,r,0,7); g.fill(); g.stroke(); g.strokeStyle='#e04848'; g.lineWidth=2.5; g.beginPath(); g.arc(0,0,r*.55,0,7); g.stroke(); } g.restore(); });
+  const b=cam.pos;
+  if(b){ const x=X(b.x), y=X(b.y), r=X(.05);
+    if(cam.simOn){ g.fillStyle='#f4f6ff'; g.strokeStyle='#22263a'; g.lineWidth=2; g.beginPath(); g.arc(x,y,r,0,7); g.fill(); g.stroke(); g.strokeStyle='#2fc6c0'; g.lineWidth=3; g.beginPath(); g.arc(x,y,r*.55,0,7); g.stroke(); g.fillStyle='#f4f6ff'; g.beginPath(); g.arc(x,y-r*.95,r*.5,Math.PI,0); g.fill(); g.strokeStyle='#22263a'; g.lineWidth=2; g.stroke(); }
+    else { const lostNow=cam.lost>20; g.strokeStyle=lostNow?'rgba(255,90,90,.9)':'rgba(110,193,255,.95)'; g.lineWidth=3; g.setLineDash(lostNow?[6,6]:[]); g.beginPath(); g.arc(x,y,r*1.25,0,7); g.stroke(); g.setLineDash([]);
+      if(lostNow){ g.font=`900 ${Math.round(W*.035)}px sans-serif`; g.fillStyle='#fff'; g.strokeStyle='#000'; g.lineWidth=3; g.strokeText("👀 Can't see BB-8", x, y-r*1.9); g.fillText("👀 Can't see BB-8", x, y-r*1.9); } }
+    const j=cam.joy;
+    if(j && cam.step==='play' && cam.game==='bowl' && cam.mode==='aim'){ const dx=j.x-j.x0, dy=j.y-j.y0, L=Math.hypot(dx,dy); if(L>.03){ const k=Math.min(.45,L)/L; g.strokeStyle='#ffd23f'; g.lineWidth=6; g.lineCap='round'; g.beginPath(); g.moveTo(x,y); g.lineTo(x+X(dx*k), y+X(dy*k)); g.stroke(); g.fillStyle='#ffd23f'; g.beginPath(); g.arc(x+X(dx*k), y+X(dy*k), 9, 0, 7); g.fill(); } }
+    else if(j){ g.strokeStyle='rgba(255,255,255,.6)'; g.lineWidth=3; g.beginPath(); g.arc(X(j.x0),X(j.y0),X(.16),0,7); g.stroke(); const dx=j.x-j.x0, dy=j.y-j.y0, L=Math.hypot(dx,dy)||1, k=Math.min(.16,L)/L; g.fillStyle='rgba(110,193,255,.85)'; g.beginPath(); g.arc(X(j.x0+dx*k),X(j.y0+dy*k),X(.045),0,7); g.fill(); } }
+}
+(function(){ const c=$('camOver'); c.addEventListener('pointerdown', camDown); c.addEventListener('pointermove', camMove); c.addEventListener('pointerup', camUp); c.addEventListener('pointercancel', camUp);
+  $('camBack').onclick=()=>{ if(camRemote()) show('remote'); else { renderMissionGrid(); show('missions'); } };
+  $('hcCam').onclick=camOpen; window.addEventListener('resize', ()=>{ if(state.screen==='cam') camLayout(); }); })();
+
 // test hook (harmless): lets automated checks drive the game
-window.__dca = { state, sim, openMission, addCard, runProgram, evaluate:()=>evaluate(), MISSIONS, genCode, droid, buildTree, band, BI, BAND_GAMES, bandState, openBandGame, arena, act, talk, parseCommand, runVoice, relay, onRemoteMsg, stopEverything, ForceBand, voice, remoteLost, showHome, showQR, openRemoteDialog, joinFromLink };
+window.__dca = { cam, camOpen, camStart, camSetQuad, camFind, camPick, camPlaceTap, camBegin, camFrame, camLayout, state, sim, openMission, addCard, runProgram, evaluate:()=>evaluate(), MISSIONS, genCode, droid, buildTree, band, BI, BAND_GAMES, bandState, openBandGame, arena, act, talk, parseCommand, runVoice, relay, onRemoteMsg, stopEverything, ForceBand, voice, remoteLost, showHome, showQR, openRemoteDialog, joinFromLink };
 })();
 </script>
 </body>
