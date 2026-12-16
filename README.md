@@ -60,6 +60,30 @@ Commit on a branch in your fork and open a pull request. Say what you tested and
 - Steer in the camera arena with the Force Band instead of dragging on the screen.
 - Support another Sphero robot.
 
+## Hardware project: new battery and a printed shell
+This is a workshop project, not a coding one. An adult handles the lithium cells and the cutting.
+
+**Why** Our BB-8 charges to full (8.2 V) and then drops below 7 V within about a minute, so it stops moving and switches off. The cells are worn out. The game shows the voltage beside "connected", and the robot log records how many minutes it lasted, so you can measure before and after.
+
+**The battery**
+- Two lithium-polymer pouch cells, 3.7 V and about 350 mAh each, joined as one pack with a single connector.
+- The original cells are reported as size 702035 (7 x 20 x 35 mm). Repairers of the similar Sphero 2.0 found that size a tight fit and suggest 702030 (30 mm long). Measure the old cells and the slot before ordering.
+- Buy two cells with a protection circuit and wire leads. Search for "702030 3.7V 350mAh LiPo".
+- The new cells are soldered onto the old lead. Cut one wire at a time so the two never touch. Never bend, squeeze or puncture a cell.
+- Old cells are often swollen. Take them to a battery recycling drop-off, not the bin.
+
+**Opening the ball** The shell is glued at the seam. Draw a marker line across the seam first so the halves line up again. Either tap all the way around the seam with a padded hammer until the glue cracks (slow, cleanest), or cut along the seam with a thin saw. Guides: the [iFixit BB-8 teardown](https://www.ifixit.com/Teardown/Sphero+BB-8+Teardown/148671) and "Sphero BB-8 Battery Replacement" on YouTube.
+
+**The shell** Best is to glue the original halves back together. If they don't survive, print a new one. The inner robot drives on the inside of the ball, so the print has to get four things right:
+- Smooth inside. Print each half like a bowl, open side up, with thin layers (0.08 mm), then sand the inside and coat it with a thin layer of epoxy or filler primer.
+- Round and balanced, or it wobbles and drifts.
+- Same wall thickness as the original. BB-8 charges through the shell and its head is held on by a magnet through the shell.
+- Same inner diameter. The top wheels press on the ceiling of the ball. Measure the original with calipers once it is open (the ball is about 73 mm outside).
+
+PETG or ABS/ASA is tougher than PLA for this. A stretch goal: design the halves to twist or snap together so the next battery swap needs no cutting. Nobody has published a tested BB-8 shell that we know of, so write down what you learn.
+
+**Done looks like** BB-8 holds above 7.5 V for most of a play session, drives straight, still charges on its cradle, and keeps its head on.
+
 ## Contributing
 Issues and pull requests are welcome: new missions, games, or support for more robots.
 
